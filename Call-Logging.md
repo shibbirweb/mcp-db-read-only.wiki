@@ -24,7 +24,22 @@ An optional log of every tool call: its input, every statement the drivers sent 
 
 `ApplicationFactory.createCallLog` builds either one `CallLogger`, passed as the observer to the server and as the tracer to every driver, or the two silent stand-ins. Nothing else in the codebase knows whether logging is on.
 
-`CallLogger` builds each record once, redacted, and hands the same object to every channel: always a `TextLogChannel` (stderr or file), and the `LiveLogViewer` when `DB_LOG_PORT` is set. A channel that fails is switched off on its own; the others carry on.
+`CallLogger` builds each record once, redacted, and hands the same object to every channel: a `TextLogChannel` for `DB_LOG` or `DB_LOG_FILE`, a `FolderLogChannel` for `DB_LOG_DIR`, and, when `DB_LOG_PORT` is set without a folder, the `MemoryLogStore` the viewer reads. The `LiveLogViewer` is not a channel itself: it reads a `LogStore`. A channel that fails is switched off on its own; the others carry on.
+
+```mermaid
+flowchart LR
+    BT["BaseTool"] -->|"observe"| CL["<b>CallLogger</b><br/>one redacted record per call"]
+    DR["Drivers"] -->|"trace"| CL
+    CL -->|"DB_LOG or DB_LOG_FILE"| TC["TextLogChannel"]
+    TC --> SK["StderrSink or FileSink"]
+    CL -->|"DB_LOG_DIR"| FC["FolderLogChannel"]
+    FC --> F[("one JSON file<br/>per call")]
+    CL -->|"DB_LOG_PORT,<br/>no folder"| MS["MemoryLogStore"]
+    F --> FS["FolderLogStore"]
+    FS --> LV["LiveLogViewer"]
+    MS --> LV
+    LV -->|"/events, /api/entries"| P["Browser page"]
+```
 
 ## How a statement finds its call
 
@@ -102,7 +117,7 @@ Decisions, and why:
 - **A taken port is reported, never fatal.** Another copy of the server in use by another chat is the usual cause, and this copy must still work as an MCP server.
 - **It never keeps the process alive.** The listening socket and each connected page are unref'd. The process therefore lives exactly as long as it would without the viewer; otherwise a client that died without SIGTERM would leave an orphan holding the port.
 - **Data is text, never markup.** The page builds every element with `textContent`. A row can contain `<script>`, and the page must show it, not run it. A unit test fails if the script ever uses `innerHTML`, `outerHTML`, `insertAdjacentHTML` or `document.write`. The Content-Security-Policy allows only the page's own script, stylesheet and event stream, as a second line.
-- **Self-contained.** No framework, no CDN, no web font; a test checks the assets contain no external URL. The page is strings in `ViewerAssets.ts`, so `tsc` alone ships it in every distribution.
+- **Self-contained.** No framework, no CDN, no web font; a test checks the assets contain no external URL. The exceptions are the footer's two links, to the repository and to its issues, which load nothing until clicked and open with `rel="noopener noreferrer"`, so the viewer's own address is never sent as the referrer. The page is strings in `ViewerAssets.ts`, so `tsc` alone ships it in every distribution.
 - **Reconnects without duplicates.** `EventSource` reconnects by itself after a restart, and the history replay would repeat entries, so the page skips any entry it has already shown.
 
 ## The log folder
